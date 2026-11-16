@@ -3,21 +3,55 @@ const OLLAMA_EMBED_MODEL = process.env.OLLAMA_EMBED_MODEL;
 const OLLAMA_CHAT_MODEL = process.env.OLLAMA_CHAT_MODEL;
 
 export async function embed(text: string): Promise<number[]> {
+  if (!OLLAMA_EMBED_MODEL) {
+    throw new Error('OLLAMA_EMBED_MODEL is not set');
+  }
+
   const res = await fetch(`${OLLAMA_URL}/api/embed`, {
     method: 'POST',
     body: JSON.stringify({ model: OLLAMA_EMBED_MODEL, input: text }),
   });
   const data: any = await res.json();
-  return data.embeddings[0]; // /api/embed batches, so it returns an array of vectors
+
+  if (!res.ok || data?.error) {
+    throw new Error(
+      `Ollama embed failed (${OLLAMA_EMBED_MODEL}): ${data?.error || res.status}`
+    );
+  }
+
+  const vector = data?.embeddings?.[0];
+  if (!Array.isArray(vector)) {
+    throw new Error(
+      `Ollama embed returned no vector for model "${OLLAMA_EMBED_MODEL}". Is it pulled?`
+    );
+  }
+
+  return vector; // /api/embed batches, so it returns an array of vectors
 }
 
 export async function chat(messages: { role: string; content: string }[]) {
+  if (!OLLAMA_CHAT_MODEL) {
+    throw new Error('OLLAMA_CHAT_MODEL is not set');
+  }
+
   const res = await fetch(`${OLLAMA_URL}/api/chat`, {
     method: 'POST',
     body: JSON.stringify({ model: OLLAMA_CHAT_MODEL, messages, stream: false }),
   });
   const data: any = await res.json();
-  return data.message.content;
+
+  if (!res.ok || data?.error) {
+    throw new Error(
+      `Ollama chat failed (${OLLAMA_CHAT_MODEL}): ${data?.error || res.status}`
+    );
+  }
+
+  const content = data?.message?.content;
+  if (typeof content !== 'string') {
+    throw new Error(`Ollama chat returned no message content (${OLLAMA_CHAT_MODEL})`);
+  }
+
+  return content;
 }
 
 // Streamed generation: Ollama returns one NDJSON object per line, we forward
@@ -27,11 +61,24 @@ export async function chatStream(
   messages: { role: string; content: string }[],
   onToken?: (token: string) => void
 ): Promise<string> {
+  if (!OLLAMA_CHAT_MODEL) {
+    throw new Error('OLLAMA_CHAT_MODEL is not set');
+  }
+
   const res = await fetch(`${OLLAMA_URL}/api/chat`, {
     method: 'POST',
     body: JSON.stringify({ model: OLLAMA_CHAT_MODEL, messages, stream: true }),
   });
-  if (!res.ok || !res.body) throw new Error(`Ollama chat stream failed: ${res.status}`);
+  if (!res.ok || !res.body) {
+    let detail = String(res.status);
+    try {
+      const errBody: any = await res.json();
+      if (errBody?.error) detail = errBody.error;
+    } catch {
+      // keep status code if body isn't JSON
+    }
+    throw new Error(`Ollama chat stream failed (${OLLAMA_CHAT_MODEL}): ${detail}`);
+  }
 
   const reader = res.body.getReader();
   const decoder = new TextDecoder();
